@@ -26,7 +26,9 @@ export function odooPushEnabled() {
 
 export async function odooCall<T>(model: string, method: string, body: Record<string, unknown>): Promise<T> {
   const { url, db, key, companyId } = cfg();
-  const res = await fetch(`${url}/json/2/${model}/${method}`, {
+  let res: Response;
+  try {
+    res = await fetch(`${url}/json/2/${model}/${method}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json; charset=utf-8",
@@ -38,7 +40,10 @@ export async function odooCall<T>(model: string, method: string, body: Record<st
       context: { allowed_company_ids: [companyId], lang: "de_DE", tz: "Europe/Vienna", ...(body.context as object) },
     }),
     cache: "no-store",
-  });
+    });
+  } catch (err) {
+    throw new OdooError(`Odoo ist nicht erreichbar (${url}): ${err instanceof Error ? (err.cause as Error)?.message ?? err.message : err}`);
+  }
   const text = await res.text();
   if (!res.ok) {
     let msg = text;
