@@ -1,0 +1,13 @@
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: s3e
+      POSTGRES_PASSWORD: s3e
+      POSTGRES_DB: s3e
+    ports:
+      - "5432:5432"
+    volumes:
+      - s3e-db:/var/lib/postgresql/data
+volumes:
+  s3e-db:

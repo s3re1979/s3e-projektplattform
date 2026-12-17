@@ -1,0 +1,9 @@
+{
+  "name": "S3E Stempel-App",
+  "short_name": "S3E Stempel",
+  "start_url": "/app",
+  "display": "standalone",
+  "background_color": "#f6f8fa",
+  "theme_color": "#0f3d5e",
+  "lang": "de"
+}
