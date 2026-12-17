@@ -10,7 +10,7 @@ export function GET(req: Request) {
     const lng = Number(url.searchParams.get("lng"));
     const hasPos = url.searchParams.has("lat") && Number.isFinite(lat) && Number.isFinite(lng);
     const rows = await query<{ id: string; name: string; customer_name: string | null; address: string | null; lat: number | null; lng: number | null }>(
-      "SELECT id, name, customer_name, address, lat, lng FROM projects WHERE active ORDER BY name"
+      "SELECT id, name, customer_name, site_address AS address, lat, lng FROM projects WHERE active ORDER BY name"
     );
     const list = rows.map((p) => ({
       ...p,

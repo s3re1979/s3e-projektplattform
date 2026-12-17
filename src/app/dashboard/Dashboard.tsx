@@ -32,6 +32,19 @@ type Session = {
   odoo_timesheet_id: number | null;
 };
 
+type ProjectRow = {
+  id: string;
+  name: string;
+  customer_name: string | null;
+  customer_address: string | null;
+  site_address: string | null;
+  site_address_manual: boolean;
+  lat: number | null;
+  lng: number | null;
+  coords_manual: boolean;
+  geocode_status: string | null;
+};
+
 const ROLES = ["monteur", "bauleitung", "management", "admin"];
 const TRADES = ["", "elektriker", "partiefuehrer", "lehrling", "helfer"];
 const TRADE_LABEL: Record<string, string> = { "": "–", elektriker: "Elektriker", partiefuehrer: "Partieführer", lehrling: "Lehrling", helfer: "Helfer" };
@@ -43,17 +56,20 @@ function fmt(ts: string | null) {
 export default function Dashboard({ me }: { me: CurrentUser }) {
   const [users, setUsers] = useState<User[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [msg, setMsg] = useState<{ kind: "error" | "success" | "notice"; text: string } | null>(null);
   const [edit, setEdit] = useState<User | null>(null);
   const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
-    const [u, s] = await Promise.all([
+    const [u, s, p] = await Promise.all([
       fetch("/api/v1/admin/users").then((r) => r.json()),
       fetch("/api/v1/admin/sessions?days=7").then((r) => r.json()),
+      fetch("/api/v1/admin/projects").then((r) => r.json()),
     ]);
     setUsers(u);
     setSessions(s);
+    setProjects(p);
   }, []);
 
   useEffect(() => {
@@ -80,7 +96,11 @@ export default function Dashboard({ me }: { me: CurrentUser }) {
     const res = await fetch("/api/v1/admin/sync", { method: "POST" });
     const data = await res.json();
     if (!res.ok) return setMsg({ kind: "error", text: data.error });
-    setMsg({ kind: "success", text: `Aus Odoo geholt: ${data.projects} Projekte, ${data.employees} Mitarbeiter (${data.newEmployees} neu).` });
+    setMsg({
+      kind: data.notFound ? "notice" : "success",
+      text: `Aus Odoo geholt: ${data.projects} Projekte, ${data.employees} Mitarbeiter (${data.newEmployees} neu).` +
+        (data.geocoded || data.notFound ? ` Baustellen verortet: ${data.geocoded}, nicht gefunden: ${data.notFound}.` : ""),
+    });
     await load();
   }
 
@@ -161,6 +181,23 @@ export default function Dashboard({ me }: { me: CurrentUser }) {
         </tbody>
       </table>
 
+      <h2>Projekte und Baustellenadressen</h2>
+      <p className="muted">
+        Die Baustellenadresse kommt aus dem Projektnamen („Adresse - Beschreibung“), sonst von der Kundenadresse. Sie ist hier änderbar und wird
+        automatisch über OpenStreetMap verortet; danach bleibt sie beim Odoo-Abgleich erhalten.
+      </p>
+      <table>
+        <thead>
+          <tr><th>Projekt</th><th>Kunde</th><th>Baustellenadresse</th><th>Verortung</th><th></th></tr>
+        </thead>
+        <tbody>
+          {projects.map((p) => (
+            <ProjectRowView key={p.id} p={p} onDone={async (text, kind) => { setMsg({ kind, text }); await load(); }} />
+          ))}
+          {!projects.length && <tr><td colSpan={5} className="muted">Noch keine Projekte. „Aus Odoo holen“ ausführen.</td></tr>}
+        </tbody>
+      </table>
+
       <h2>Einsätze der letzten 7 Tage</h2>
       <p className="muted">Die Kartenansicht der Stempelpunkte folgt im nächsten Schritt; die GPS-Punkte werden bereits gespeichert.</p>
       <table>
@@ -189,6 +226,57 @@ export default function Dashboard({ me }: { me: CurrentUser }) {
         </tbody>
       </table>
     </main>
+  );
+}
+
+function ProjectRowView({ p, onDone }: { p: ProjectRow; onDone: (text: string, kind: "success" | "error" | "notice") => void }) {
+  const [editing, setEditing] = useState(false);
+  const [addr, setAddr] = useState(p.site_address ?? "");
+
+  async function send(body: Record<string, unknown>) {
+    const res = await fetch(`/api/v1/admin/projects/${p.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    setEditing(false);
+    if (!res.ok) return onDone(data.error, "error");
+    onDone(data.notFound ? `Adresse von ${p.name} gespeichert, aber nicht gefunden. Bitte genauer angeben.` : `Baustelle ${p.name} gespeichert.`, data.notFound ? "notice" : "success");
+  }
+
+  return (
+    <tr>
+      <td>{p.name}</td>
+      <td>{p.customer_name ?? "–"}<div className="muted">{p.customer_address ?? ""}</div></td>
+      <td>
+        {editing ? (
+          <div className="row">
+            <input value={addr} onChange={(e) => setAddr(e.target.value)} placeholder="Straße Nr, PLZ Ort" />
+            <button onClick={() => send({ siteAddress: addr })}>Speichern</button>
+            <button className="secondary" onClick={() => setEditing(false)}>Abbrechen</button>
+          </div>
+        ) : (
+          <>
+            {p.site_address ?? <span className="muted">keine</span>}
+            {p.site_address_manual && <div className="muted">von Hand gesetzt</div>}
+          </>
+        )}
+      </td>
+      <td>
+        {p.lat != null ? (
+          <a href={`https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lng}#map=17/${p.lat}/${p.lng}`} target="_blank" rel="noreferrer">Karte</a>
+        ) : (
+          <span className="badge warn">{p.geocode_status ?? "offen"}</span>
+        )}
+      </td>
+      <td>
+        <div className="row">
+          {!editing && <button className="secondary" onClick={() => setEditing(true)}>Adresse ändern</button>}
+          {p.site_address_manual && <button className="secondary" onClick={() => send({ resetToAuto: true })}>Automatisch</button>}
+        </div>
+      </td>
+    </tr>
   );
 }
 

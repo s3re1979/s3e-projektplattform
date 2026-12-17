@@ -5,7 +5,7 @@ import { ok, withUser } from "@/lib/http";
 export function GET() {
   return withUser(async (user) => {
     const s = await one(
-      `SELECT w.id, w.started_at, w.start_flagged, w.start_distance_m, p.id AS project_id, p.name AS project_name, p.address
+      `SELECT w.id, w.started_at, w.start_flagged, w.start_distance_m, p.id AS project_id, p.name AS project_name, p.site_address AS address
          FROM work_sessions w JOIN projects p ON p.id = w.project_id
         WHERE w.employee_id = $1 AND w.ended_at IS NULL`,
       [user.id]

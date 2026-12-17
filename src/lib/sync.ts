@@ -1,4 +1,5 @@
 import { pool, query } from "./db";
+import { geocodePendingProjects } from "./geocode";
 import { create, odooCompanyId, odooDatetime, odooPushEnabled, searchRead, OdooError } from "./odoo";
 
 type M2O = [number, string] | false;
@@ -8,6 +9,15 @@ async function log(direction: "from_odoo" | "to_odoo", entity: string, entityId:
     "INSERT INTO sync_log (direction, entity, entity_id, status, message) VALUES ($1, $2, $3, $4, $5)",
     [direction, entity, entityId, status, message ?? null]
   );
+}
+
+/**
+ * Baustellenadresse aus dem Projektnamen nach der S3-Konvention "Adresse - Beschreibung",
+ * z. B. "Heiligenstädter Lände 19, 1190 Wien - Heizhaus". Ohne Postleitzahl im Namen: null.
+ */
+export function siteAddressFromName(name: string): string | null {
+  const head = name.split(" - ")[0].trim();
+  return /\d.*,\s*\d{4}\s+\p{L}/u.test(head) ? head : null;
 }
 
 /** Holt Projekte (mit Kundenadresse) und Mitarbeiter des Mandanten aus Odoo in die Projektdatenbank. */
@@ -27,26 +37,23 @@ export async function syncFromOdoo() {
         street: string | false;
         zip: string | false;
         city: string | false;
-        partner_latitude: number;
-        partner_longitude: number;
-      }>("res.partner", [["id", "in", partnerIds]], ["name", "email", "street", "zip", "city", "partner_latitude", "partner_longitude"])
+      }>("res.partner", [["id", "in", partnerIds]], ["name", "email", "street", "zip", "city"])
     : [];
   const byId = new Map(partners.map((p) => [p.id, p]));
 
   for (const p of projects) {
     const partner = p.partner_id ? byId.get(p.partner_id[0]) : undefined;
-    const address = partner ? [partner.street, [partner.zip, partner.city].filter(Boolean).join(" ")].filter(Boolean).join(", ") : null;
-    const lat = partner?.partner_latitude || null;
-    const lng = partner?.partner_longitude || null;
+    const customerAddress = partner ? [partner.street, [partner.zip, partner.city].filter(Boolean).join(" ")].filter(Boolean).join(", ") : null;
+    const siteAddress = siteAddressFromName(p.name) ?? customerAddress;
     await pool.query(
-      `INSERT INTO projects (odoo_project_id, name, customer_name, customer_email, address, lat, lng, odoo_company_id, active, synced_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+      `INSERT INTO projects (odoo_project_id, name, customer_name, customer_email, customer_address, site_address, odoo_company_id, active, synced_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
        ON CONFLICT (odoo_project_id) DO UPDATE SET
          name = EXCLUDED.name, customer_name = EXCLUDED.customer_name, customer_email = EXCLUDED.customer_email,
-         address = EXCLUDED.address,
-         lat = COALESCE(EXCLUDED.lat, projects.lat), lng = COALESCE(EXCLUDED.lng, projects.lng),
+         customer_address = EXCLUDED.customer_address,
+         site_address = CASE WHEN projects.site_address_manual THEN projects.site_address ELSE EXCLUDED.site_address END,
          odoo_company_id = EXCLUDED.odoo_company_id, active = EXCLUDED.active, synced_at = now()`,
-      [p.id, p.name, partner?.name ?? null, partner?.email || null, address || null, lat, lng, companyId, p.active]
+      [p.id, p.name, partner?.name ?? null, partner?.email || null, customerAddress || null, siteAddress || null, companyId, p.active]
     );
   }
   // Projekte, die in Odoo nicht mehr zum Mandanten gehören, ausblenden
@@ -69,7 +76,8 @@ export async function syncFromOdoo() {
     if (res.rows[0]?.inserted) newEmployees++;
   }
   await log("from_odoo", "projects+employees", null, "ok", `${projects.length} Projekte, ${employees.length} Mitarbeiter`);
-  return { projects: projects.length, employees: employees.length, newEmployees };
+  const geo = await geocodePendingProjects();
+  return { projects: projects.length, employees: employees.length, newEmployees, ...geo };
 }
 
 /** Überträgt einen abgeschlossenen Einsatz als Anwesenheit und Stundenzettel nach Odoo. */
