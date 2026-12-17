@@ -5,6 +5,9 @@ set -euo pipefail
 [ -f package.json ] || cd "$(dirname "$0")/.."
 [ -f package.json ] || { echo "Bitte zuerst in den Ordner s3e-projektplattform wechseln."; exit 1; }
 
+# Keine automatischen Upgrades: auf älteren macOS-Versionen baut Homebrew sonst stundenlang aus dem Quellcode.
+export HOMEBREW_NO_INSTALL_UPGRADE=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+
 echo "== 1/7 Homebrew"
 if ! command -v brew >/dev/null 2>&1; then
   for p in /opt/homebrew/bin/brew /usr/local/bin/brew; do [ -x "$p" ] && eval "$("$p" shellenv)"; done
@@ -16,7 +19,12 @@ if ! command -v brew >/dev/null 2>&1; then
 fi
 
 echo "== 2/7 Node.js und PostgreSQL"
-command -v node >/dev/null 2>&1 || brew install node
+for p in /opt/homebrew/bin /usr/local/bin; do [ -x "$p/node" ] && export PATH="$p:$PATH"; done
+if ! command -v node >/dev/null 2>&1; then
+  echo "Node.js fehlt. Bitte den Installer von https://nodejs.org (LTS) ausführen und das Skript erneut starten."
+  exit 1
+fi
+echo "Node.js $(node -v) gefunden."
 brew list postgresql@16 >/dev/null 2>&1 || brew install postgresql@16
 export PATH="$(brew --prefix postgresql@16)/bin:$PATH"
 brew services start postgresql@16 >/dev/null
