@@ -2,7 +2,8 @@
 # Richtet die S3E Projektplattform zum Testen auf einem Mac ein und startet sie.
 # Aufruf im Terminal aus dem Projektordner: bash scripts/setup-mac.sh
 set -euo pipefail
-cd "$(dirname "$0")/.."
+[ -f package.json ] || cd "$(dirname "$0")/.."
+[ -f package.json ] || { echo "Bitte zuerst in den Ordner s3e-projektplattform wechseln."; exit 1; }
 
 echo "== 1/7 Homebrew"
 if ! command -v brew >/dev/null 2>&1; then
