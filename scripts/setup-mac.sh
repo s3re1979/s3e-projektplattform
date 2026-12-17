@@ -49,7 +49,8 @@ npm run db:migrate
 
 echo "== 6/7 Admin-Zugang"
 ADMIN_EMAIL="seedorff@s3re.at"
-ADMIN_PW="$(LC_ALL=C tr -dc 'a-km-np-z2-9' </dev/urandom | head -c 12)"
+# Zufallspasswort über Node (eine tr|head-Pipe bricht mit pipefail durch SIGPIPE ab)
+ADMIN_PW="$(node -e "const c='abcdefghkmnpqrstuvwxyz23456789';const b=require('crypto').randomBytes(12);process.stdout.write([...b].map(x=>c[x%c.length]).join(''))")"
 npm run user:admin -- "René Seedorff" "$ADMIN_EMAIL" "$ADMIN_PW" >/dev/null
 
 echo "== 7/7 App starten"
